@@ -44,9 +44,12 @@ jobs:
             | xargs -r cargo update --recursive
 
       - name: Verify audits pass
+        continue-on-error: true
         run: |
-          pnpm audit --ignore GHSA-gcqx-w48m-w2h4
-          cargo audit
+          status=0
+          pnpm audit --ignore GHSA-gcqx-w48m-w2h4 || status=1
+          cargo audit || status=1
+          exit $status
 
       - name: Format files pnpm rewrote
         run: pnpm exec prettier --write --no-error-on-unmatched-pattern pnpm-workspace.yaml package.json
@@ -59,6 +62,6 @@ jobs:
           commit-message: "fix(deps): resolve pnpm and cargo audit advisories"
           title: "fix(deps): resolve pnpm and cargo audit advisories"
           body: |
-            Automated by the `Audit Fix` workflow: `pnpm audit --ignore GHSA-gcqx-w48m-w2h4 --fix` for npm advisories and `cargo update -p --recursive` for vulnerable crates, then both audits re-run clean.
+            Automated by the `Audit Fix` workflow: `pnpm audit --ignore GHSA-gcqx-w48m-w2h4 --fix` for npm advisories and `cargo update -p --recursive` for vulnerable crates, then both audits re-run; anything still flagged has no compatible fix yet and is listed in the `Verify audits pass` step.
 
             Approve the pending workflow runs to start CI, and review forced overrides for major-version jumps before merging.
