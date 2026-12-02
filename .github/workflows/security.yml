@@ -42,7 +42,7 @@ jobs:
           install-solana: "false"
           install-just: "false"
           install-pnpm-dependencies: "false"
-      - run: pnpm audit --ignore GHSA-gcqx-w48m-w2h4
+      - run: pnpm audit
 
   miri:
     runs-on: ubuntu-latest

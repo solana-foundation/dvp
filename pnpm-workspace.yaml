@@ -1,5 +1,5 @@
 auditConfig:
-  ignoreCves:
+  ignoreGhsas:
     - GHSA-gcqx-w48m-w2h4
 
 overrides:
