@@ -22,11 +22,11 @@ Code: `program/src/processor/settle_dvp.rs:247`, `program/src/processor/settle_d
 
 ### DVP-INV-03 Token totals are conserved per mint
 
-For each mint the sum over every account that can hold it stays the same after every step, accepted or rejected. In these tests that holds because every move is a `TransferChecked` between accounts the test tracks. They only generate legacy SPL Token, Token-2022 and Token-2022 with the transfer-hook fixture, so the result does not depend on the extension deny-list. The deny-list guards a related invariant, which the comment above `validate_mint_extensions` (`token_utils.rs:279`) calls "escrow balance == sum of deposits", against `TransferFee` and the other amount-mutating extensions. Both tests sum the balances directly, independent of the model, after every step (the recover test after every step following the close). Deposits are generated, but the DvP amounts and the starting balances are fixed.
+For each mint the sum over every account that can hold it stays the same after every step, accepted or rejected. In these tests that holds because every move is a `TransferChecked` between accounts the test tracks. They only generate legacy SPL Token, Token-2022 and Token-2022 with the transfer-hook fixture, so the result does not depend on the extension deny-list. Mint validation separately protects the escrow balance by checking transfer fee rates. Both tests sum the balances directly, independent of the model, after every step (the recover test after every step following the close). Deposits are generated, but the DvP amounts and the starting balances are fixed.
 
 Tests: `prop::lifecycle::prop_lifecycle_matches_model`, `prop::recover::prop_recover_and_nonce`
 
-Code: `program/src/processor/shared/token_utils.rs:339` (the deny-list check that keeps `TransferFee` and the other amount-mutating extensions out)
+Code: `validate_token_2022_mint_extensions` in `program/src/processor/shared/token_utils.rs`
 
 ### DVP-INV-04 A terminal instruction closes everything, once
 
@@ -78,11 +78,11 @@ Code: `program/src/processor/reject_dvp.rs:75`
 
 ### DVP-INV-10 Create rejects blocked mint extensions
 
-Create fails with `BlockedMintExtension` if either mint has `TransferFee`, `InterestBearing`, `ScaledUiAmount` or `NonTransferable`, and accepts the other configurations the test generates. The test checks the error code.
+Create fails with `BlockedMintExtension` for the two blocked configurations the test generates, a nonzero transfer fee and `NonTransferable`. The accepted configurations include `InterestBearing` and `ScaledUiAmount`. The test checks the error code.
 
 Tests: `prop::extensions::prop_mint_extensions`
 
-Code: `program/src/processor/create_dvp.rs:107`, `program/src/processor/shared/token_utils.rs:339`
+Code: `validate_mint_extensions` in `program/src/processor/shared/token_utils.rs`, called from `program/src/processor/create_dvp.rs`
 
 ### DVP-INV-11 Settle rechecks the mints, Cancel still refunds
 

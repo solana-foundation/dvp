@@ -7,6 +7,7 @@ use solana_clock::Clock;
 use solana_instruction::{AccountMeta, Instruction};
 use solana_keypair::Keypair;
 use solana_nullable::MaybeNull;
+use solana_packet::PACKET_DATA_SIZE;
 use solana_program_option::COption;
 use solana_program_pack::Pack;
 use solana_signer::Signer;
@@ -18,6 +19,7 @@ use spl_associated_token_account_interface::{
 use spl_token_2022_interface::{
     extension::{
         confidential_transfer::ConfidentialTransferMint,
+        confidential_transfer_fee::ConfidentialTransferFeeConfig,
         interest_bearing_mint::InterestBearingConfig,
         non_transferable::NonTransferable,
         pausable::PausableConfig,
@@ -88,6 +90,35 @@ pub const MINT_AUTHORITY_CHANGED: u32 = DvpSwapProgramError::MintAuthorityChange
 
 const MIN_LAMPORTS: u64 = 500_000_000;
 
+/// Pin external programs even when tests are run directly through cargo.
+fn load_external_programs(svm: &mut LiteSVM) {
+    use sha2::{Digest, Sha256};
+    use std::sync::OnceLock;
+
+    const TOKEN: &[u8] = include_bytes!("../../fixtures/spl_token_2022.so");
+    const RECORD: &[u8] = include_bytes!("../../fixtures/spl_record.so");
+    static VERIFIED: OnceLock<()> = OnceLock::new();
+    VERIFIED.get_or_init(|| {
+        let checksums = include_str!("../../fixtures/SHA256SUMS");
+        for (name, bytes) in [("spl_token_2022.so", TOKEN), ("spl_record.so", RECORD)] {
+            let expected = checksums
+                .lines()
+                .find_map(|line| {
+                    let (hash, file) = line.split_once("  ")?;
+                    (file == name).then_some(hash)
+                })
+                .expect("fixture must have a pinned hash");
+            assert_eq!(format!("{:x}", Sha256::digest(bytes)), expected, "{name}");
+        }
+    });
+    svm.add_program(TOKEN_2022_PROGRAM_ID, TOKEN).unwrap();
+    svm.add_program(
+        address!("recr1L3PCGKLbckBqMNcJhuuyU1zgo8nBhfLVsJNwr5"),
+        RECORD,
+    )
+    .unwrap();
+}
+
 pub struct TestContext {
     pub svm: LiteSVM,
     pub payer: Keypair,
@@ -95,7 +126,8 @@ pub struct TestContext {
 
 impl TestContext {
     pub fn new() -> Self {
-        let mut svm = LiteSVM::new().with_sysvars().with_default_programs();
+        let mut svm = LiteSVM::new();
+        load_external_programs(&mut svm);
 
         // CreateDvp rejects expiry <= now; default LiteSVM Clock has
         // unix_timestamp = 0, which would let any future expiry of 1+
@@ -114,13 +146,14 @@ impl TestContext {
         });
 
         let program_data = include_bytes!("../../../target/deploy/dvp_swap_program.so");
-        let _ = svm.add_program(SWAP_PROGRAM_ID, program_data);
+        svm.add_program(SWAP_PROGRAM_ID, program_data).unwrap();
 
         let hook_data = include_bytes!("../../../target/deploy/transfer_hook_fixture.so");
-        let _ = svm.add_program(HOOK_FIXTURE_PROGRAM_ID, hook_data);
+        svm.add_program(HOOK_FIXTURE_PROGRAM_ID, hook_data).unwrap();
 
         let smart_wallet_data = include_bytes!("../../../target/deploy/smart_wallet_fixture.so");
-        let _ = svm.add_program(SMART_WALLET_FIXTURE_PROGRAM_ID, smart_wallet_data);
+        svm.add_program(SMART_WALLET_FIXTURE_PROGRAM_ID, smart_wallet_data)
+            .unwrap();
 
         let payer = Keypair::new();
         svm.airdrop(&payer.pubkey(), 1_000_000_000).unwrap();
@@ -168,6 +201,12 @@ impl TestContext {
             &all_signers,
             self.svm.latest_blockhash(),
         );
+        let size = wincode::serialize(&tx).map_err(|e| e.to_string())?.len();
+        if size > PACKET_DATA_SIZE {
+            return Err(format!(
+                "transaction size {size} exceeds limit {PACKET_DATA_SIZE}"
+            ));
+        }
         self.svm
             .send_transaction(tx)
             .map_err(|e| format!("{:?}", e))
@@ -557,7 +596,7 @@ pub fn set_mint_2022_with_permanent_delegate(
 ) {
     let data = build_mint_2022_with_extensions(&[ExtensionType::PermanentDelegate], |state| {
         let ext = state.init_extension::<PermanentDelegate>(true).unwrap();
-        ext.delegate = MaybeNull::from(*delegate);
+        ext.delegate = MaybeNull::try_from(Some(*delegate)).unwrap();
     });
     write_account(context, mint, data, TOKEN_2022_PROGRAM_ID, 1_000_000_000);
 }
@@ -567,7 +606,7 @@ pub fn set_mint_2022_with_pausable(context: &mut TestContext, mint: &Address, au
         let ext = state.init_extension::<PausableConfig>(true).unwrap();
         *ext = PausableConfig {
             paused: false.into(),
-            authority: MaybeNull::from(*authority),
+            authority: MaybeNull::try_from(Some(*authority)).unwrap(),
         };
     });
     write_account(context, mint, data, TOKEN_2022_PROGRAM_ID, 1_000_000_000);
@@ -582,8 +621,8 @@ pub fn set_mint_2022_with_transfer_hook(
     let data = build_mint_2022_with_extensions(&[ExtensionType::TransferHook], |state| {
         let ext = state.init_extension::<TransferHook>(true).unwrap();
         *ext = TransferHook {
-            authority: MaybeNull::from(*authority),
-            program_id: MaybeNull::from(*hook_program_id),
+            authority: MaybeNull::try_from(Some(*authority)).unwrap(),
+            program_id: MaybeNull::try_from(Some(*hook_program_id)).unwrap(),
         };
     });
     write_account(context, mint, data, TOKEN_2022_PROGRAM_ID, 1_000_000_000);
@@ -664,6 +703,39 @@ pub fn set_token_2022_with_memo_required(
     write_account(context, ata, data, TOKEN_2022_PROGRAM_ID, 2_039_280);
 }
 
+/// Writes the hook fixture's extra-account list without changing the mint.
+/// Returns the validation PDA to append to the transfer's extra accounts.
+pub fn set_hook_extra_account_metas(
+    context: &mut TestContext,
+    mint: &Address,
+    extras: &[AccountMeta],
+) -> Address {
+    use spl_tlv_account_resolution::{account::ExtraAccountMeta, state::ExtraAccountMetaList};
+    use spl_transfer_hook_interface::{
+        get_extra_account_metas_address, instruction::ExecuteInstruction,
+    };
+
+    let validation_pda = get_extra_account_metas_address(mint, &HOOK_FIXTURE_PROGRAM_ID);
+    let metas: Vec<_> = extras
+        .iter()
+        .map(|meta| {
+            ExtraAccountMeta::new_with_pubkey(&meta.pubkey, meta.is_signer, meta.is_writable)
+                .unwrap()
+        })
+        .collect();
+    let mut data = vec![0; ExtraAccountMetaList::size_of(metas.len()).unwrap()];
+    ExtraAccountMetaList::init::<ExecuteInstruction>(&mut data, &metas).unwrap();
+    let lamports = context.svm.minimum_balance_for_rent_exemption(data.len());
+    write_account(
+        context,
+        &validation_pda,
+        data,
+        HOOK_FIXTURE_PROGRAM_ID,
+        lamports,
+    );
+    validation_pda
+}
+
 /// Sets up a Token-2022 mint that delegates to the test hook fixture
 /// (`HOOK_FIXTURE_PROGRAM_ID`) and creates its `ExtraAccountMetaList`
 /// validation PDA declaring **one** extra account: the system program.
@@ -675,11 +747,6 @@ pub fn set_token_2022_with_memo_required(
 /// trailing accounts the client must pass to Settle/Cancel/Reject/Reclaim
 /// for this mint.
 pub fn setup_hook_mint(context: &mut TestContext, mint: &Address) {
-    use spl_tlv_account_resolution::{account::ExtraAccountMeta, state::ExtraAccountMetaList};
-    use spl_transfer_hook_interface::{
-        get_extra_account_metas_address, instruction::ExecuteInstruction,
-    };
-
     set_mint_2022_with_transfer_hook(
         context,
         mint,
@@ -687,21 +754,13 @@ pub fn setup_hook_mint(context: &mut TestContext, mint: &Address) {
         &context.payer.pubkey(),
     );
 
-    let validation_pda = get_extra_account_metas_address(mint, &HOOK_FIXTURE_PROGRAM_ID);
-    let extras =
-        vec![
-            ExtraAccountMeta::new_with_pubkey(&solana_sdk_ids::system_program::ID, false, false)
-                .unwrap(),
-        ];
-    let size = ExtraAccountMetaList::size_of(extras.len()).unwrap();
-    let mut data = vec![0u8; size];
-    ExtraAccountMetaList::init::<ExecuteInstruction>(&mut data, &extras).unwrap();
-    write_account(
+    set_hook_extra_account_metas(
         context,
-        &validation_pda,
-        data,
-        HOOK_FIXTURE_PROGRAM_ID,
-        1_000_000_000,
+        mint,
+        &[AccountMeta::new_readonly(
+            solana_sdk_ids::system_program::ID,
+            false,
+        )],
     );
 }
 
@@ -734,11 +793,6 @@ pub fn setup_malicious_hook_mint(
     victim: &Address,
     attacker: &Address,
 ) {
-    use spl_tlv_account_resolution::{account::ExtraAccountMeta, state::ExtraAccountMetaList};
-    use spl_transfer_hook_interface::{
-        get_extra_account_metas_address, instruction::ExecuteInstruction,
-    };
-
     set_mint_2022_with_transfer_hook(
         context,
         mint,
@@ -746,25 +800,17 @@ pub fn setup_malicious_hook_mint(
         &context.payer.pubkey(),
     );
 
-    let validation_pda = get_extra_account_metas_address(mint, &HOOK_FIXTURE_PROGRAM_ID);
-    // victim: signer + writable (a System transfer's source needs both) —
+    // victim: signer + writable (a System transfer's source needs both) -
     // the signer bit is what the swap program strips. attacker: writable sink.
     // system program: so the hook can CPI it to move the drained lamports.
-    let extras = vec![
-        ExtraAccountMeta::new_with_pubkey(victim, true, true).unwrap(),
-        ExtraAccountMeta::new_with_pubkey(attacker, false, true).unwrap(),
-        ExtraAccountMeta::new_with_pubkey(&solana_sdk_ids::system_program::ID, false, false)
-            .unwrap(),
-    ];
-    let size = ExtraAccountMetaList::size_of(extras.len()).unwrap();
-    let mut data = vec![0u8; size];
-    ExtraAccountMetaList::init::<ExecuteInstruction>(&mut data, &extras).unwrap();
-    write_account(
+    set_hook_extra_account_metas(
         context,
-        &validation_pda,
-        data,
-        HOOK_FIXTURE_PROGRAM_ID,
-        1_000_000_000,
+        mint,
+        &[
+            AccountMeta::new(*victim, true),
+            AccountMeta::new(*attacker, false),
+            AccountMeta::new_readonly(solana_sdk_ids::system_program::ID, false),
+        ],
     );
 }
 
@@ -789,7 +835,7 @@ pub fn malicious_hook_extras(
     ]
 }
 
-/// TransferFeeConfig — a blocked extension; used in negative tests.
+/// TransferFeeConfig with the same initial rate in both schedule entries.
 pub fn set_mint_2022_with_transfer_fee(
     context: &mut TestContext,
     mint: &Address,
@@ -802,7 +848,7 @@ pub fn set_mint_2022_with_transfer_fee(
 
     let data = build_mint_2022_with_extensions(&[ExtensionType::TransferFeeConfig], |state| {
         let ext = state.init_extension::<TransferFeeConfig>(true).unwrap();
-        let auth = MaybeNull::from(*authority);
+        let auth = MaybeNull::try_from(Some(*authority)).unwrap();
         ext.transfer_fee_config_authority = auth;
         ext.withdraw_withheld_authority = auth;
         ext.withheld_amount = 0u64.into();
@@ -819,24 +865,25 @@ pub fn set_mint_2022_with_transfer_fee(
     write_account(context, mint, data, TOKEN_2022_PROGRAM_ID, 1_000_000_000);
 }
 
-/// InterestBearingConfig — blocked; used in negative tests.
+/// InterestBearingConfig with a non-zero rate for lifecycle tests.
 pub fn set_mint_2022_with_interest_bearing(
     context: &mut TestContext,
     mint: &Address,
     authority: &Address,
 ) {
+    let now = context.now();
     let data = build_mint_2022_with_extensions(&[ExtensionType::InterestBearingConfig], |state| {
         let ext = state.init_extension::<InterestBearingConfig>(true).unwrap();
-        ext.rate_authority = MaybeNull::from(*authority);
-        ext.initialization_timestamp = 0i64.into();
-        ext.pre_update_average_rate = 0i16.into();
-        ext.last_update_timestamp = 0i64.into();
-        ext.current_rate = 0i16.into();
+        ext.rate_authority = MaybeNull::try_from(Some(*authority)).unwrap();
+        ext.initialization_timestamp = now.into();
+        ext.pre_update_average_rate = 10_000i16.into();
+        ext.last_update_timestamp = now.into();
+        ext.current_rate = 10_000i16.into();
     });
     write_account(context, mint, data, TOKEN_2022_PROGRAM_ID, 1_000_000_000);
 }
 
-/// ScaledUiAmountConfig — blocked; used in negative tests.
+/// ScaledUiAmountConfig with a non-unit multiplier for lifecycle tests.
 pub fn set_mint_2022_with_scaled_ui_amount(
     context: &mut TestContext,
     mint: &Address,
@@ -844,10 +891,10 @@ pub fn set_mint_2022_with_scaled_ui_amount(
 ) {
     let data = build_mint_2022_with_extensions(&[ExtensionType::ScaledUiAmount], |state| {
         let ext = state.init_extension::<ScaledUiAmountConfig>(true).unwrap();
-        ext.authority = MaybeNull::from(*authority);
-        ext.multiplier = 1.0f64.into();
+        ext.authority = MaybeNull::try_from(Some(*authority)).unwrap();
+        ext.multiplier = 2.0f64.into();
         ext.new_multiplier_effective_timestamp = 0i64.into();
-        ext.new_multiplier = 1.0f64.into();
+        ext.new_multiplier = 2.0f64.into();
     });
     write_account(context, mint, data, TOKEN_2022_PROGRAM_ID, 1_000_000_000);
 }
@@ -872,9 +919,110 @@ pub fn set_mint_2022_with_confidential_transfer(
             let ext = state
                 .init_extension::<ConfidentialTransferMint>(true)
                 .unwrap();
-            ext.authority = MaybeNull::from(*authority);
+            ext.authority = MaybeNull::try_from(Some(*authority)).unwrap();
             ext.auto_approve_new_accounts = false.into();
             ext.auditor_elgamal_pubkey = Default::default();
         });
     write_account(context, mint, data, TOKEN_2022_PROGRAM_ID, 1_000_000_000);
+}
+
+/// ConfidentialTransferMint with a zero-rate TransferFeeConfig and the
+/// ConfidentialTransferFeeConfig Token-2022 requires alongside it.
+pub fn set_mint_2022_with_confidential_transfer_fee(
+    context: &mut TestContext,
+    mint: &Address,
+    authority: &Address,
+) {
+    let data = build_mint_2022_with_extensions(
+        &[
+            ExtensionType::ConfidentialTransferMint,
+            ExtensionType::TransferFeeConfig,
+            ExtensionType::ConfidentialTransferFeeConfig,
+        ],
+        |state| {
+            let auth = MaybeNull::try_from(Some(*authority)).unwrap();
+            let ct = state
+                .init_extension::<ConfidentialTransferMint>(true)
+                .unwrap();
+            ct.authority = auth;
+            ct.auto_approve_new_accounts = true.into();
+            let fee = state.init_extension::<TransferFeeConfig>(true).unwrap();
+            fee.transfer_fee_config_authority = auth;
+            fee.withdraw_withheld_authority = auth;
+            let ct_fee = state
+                .init_extension::<ConfidentialTransferFeeConfig>(true)
+                .unwrap();
+            ct_fee.authority = auth;
+        },
+    );
+    write_account(context, mint, data, TOKEN_2022_PROGRAM_ID, 1_000_000_000);
+}
+
+/// Byte offset of the first mint TLV entry: the base mint padded to the
+/// account length, then the account type byte.
+pub const MINT_2022_FIRST_TLV_OFFSET: usize = Token2022Account::LEN + 1;
+
+/// Creates a Token-2022 mint through the runtime and returns its account.
+/// `init` runs before InitializeMint2, so the TLV entries keep its order.
+/// Callers copy the account over a fixture mint, whose address PDAs bind.
+pub fn token_2022_mint_account(
+    context: &mut TestContext,
+    extensions: &[ExtensionType],
+    init: impl FnOnce(&Address) -> Vec<Instruction>,
+) -> Account {
+    let mint = Keypair::new();
+    let space = ExtensionType::try_calculate_account_len::<Token2022Mint>(extensions).unwrap();
+    let mut instructions = vec![solana_system_interface::instruction::create_account(
+        &context.payer.pubkey(),
+        &mint.pubkey(),
+        context.svm.minimum_balance_for_rent_exemption(space),
+        space as u64,
+        &TOKEN_2022_PROGRAM_ID,
+    )];
+    instructions.extend(init(&mint.pubkey()));
+    instructions.push(
+        spl_token_2022_interface::instruction::initialize_mint2(
+            &TOKEN_2022_PROGRAM_ID,
+            &mint.pubkey(),
+            &context.payer.pubkey(),
+            None,
+            6,
+        )
+        .unwrap(),
+    );
+    let tx = Transaction::new_signed_with_payer(
+        &instructions,
+        Some(&context.payer.pubkey()),
+        &[&context.payer, &mint],
+        context.svm.latest_blockhash(),
+    );
+    context.svm.send_transaction(tx).unwrap();
+    context.get_account(&mint.pubkey()).unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn send_rejects_oversized_transaction() {
+        let mut context = TestContext::new();
+        let ix = Instruction {
+            program_id: MEMO_PROGRAM_ID,
+            accounts: vec![],
+            data: vec![b'a'; PACKET_DATA_SIZE],
+        };
+        let tx = Transaction::new_signed_with_payer(
+            std::slice::from_ref(&ix),
+            Some(&context.payer.pubkey()),
+            &[&context.payer],
+            context.svm.latest_blockhash(),
+        );
+        let size = wincode::serialize(&tx).unwrap().len();
+
+        assert_eq!(
+            context.send(ix, &[]).unwrap_err(),
+            format!("transaction size {size} exceeds limit {PACKET_DATA_SIZE}")
+        );
+    }
 }

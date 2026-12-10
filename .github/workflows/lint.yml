@@ -24,6 +24,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           rust-cache-key: "rust-dev"
+          fetch-test-fixtures: "true"
 
       - name: Check linting
         run: just lint-check

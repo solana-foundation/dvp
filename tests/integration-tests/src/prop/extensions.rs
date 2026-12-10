@@ -2,7 +2,7 @@
 //!
 //! Each leg gets one mint configuration out of ten. Oracle:
 //! - Create ok ⇔ neither leg's mint carries a denied extension
-//!   (TransferFee, InterestBearing, ScaledUiAmount, NonTransferable);
+//!   (a nonzero transfer fee or NonTransferable);
 //! - for accepted configurations, an exactly funded DvP settles and both
 //!   counterparties receive exactly the agreed amounts;
 //! - if, after Create, a Token-2022 leg's mint is replaced by one with a
@@ -48,13 +48,7 @@ enum MintCfg {
 
 impl MintCfg {
     fn denied(self) -> bool {
-        matches!(
-            self,
-            MintCfg::TransferFee
-                | MintCfg::InterestBearing
-                | MintCfg::ScaledUi
-                | MintCfg::NonTransferable
-        )
+        matches!(self, MintCfg::TransferFee | MintCfg::NonTransferable)
     }
     fn program(self) -> Address {
         if self == MintCfg::Legacy {
@@ -79,17 +73,15 @@ impl MintCfg {
     }
 }
 
-/// Allowed configurations are weighted 3:1 over denied ones: with uniform
-/// weights only ~1/3 of cases pass Create, too few to reliably reach the
-/// allowed-extension coverage minimums.
+/// Weight the two denied configurations to exercise both rejection and settlement.
 fn mint_cfg() -> impl Strategy<Value = MintCfg> {
     prop_oneof![
         3 => Just(MintCfg::Legacy),
         3 => Just(MintCfg::Bare22),
-        1 => Just(MintCfg::TransferFee),
-        1 => Just(MintCfg::InterestBearing),
-        1 => Just(MintCfg::ScaledUi),
-        1 => Just(MintCfg::NonTransferable),
+        4 => Just(MintCfg::TransferFee),
+        3 => Just(MintCfg::InterestBearing),
+        3 => Just(MintCfg::ScaledUi),
+        4 => Just(MintCfg::NonTransferable),
         3 => Just(MintCfg::PermanentDelegate),
         3 => Just(MintCfg::Pausable),
         3 => Just(MintCfg::Hook),
@@ -98,12 +90,7 @@ fn mint_cfg() -> impl Strategy<Value = MintCfg> {
 }
 
 fn denied_cfg() -> impl Strategy<Value = MintCfg> {
-    prop_oneof![
-        Just(MintCfg::TransferFee),
-        Just(MintCfg::InterestBearing),
-        Just(MintCfg::ScaledUi),
-        Just(MintCfg::NonTransferable),
-    ]
+    prop_oneof![Just(MintCfg::TransferFee), Just(MintCfg::NonTransferable)]
 }
 
 /// Write `cfg` onto an existing mint address (and hook-aware holder accounts for Hook).
@@ -278,6 +265,8 @@ fn prop_mint_extensions() {
             ("create_denied", 10),
             ("settled", 5),
             ("post_create_mutation", 3),
+            ("interest_bearing", 2),
+            ("scaled_ui", 2),
             ("hook", 2),
             ("pausable", 2),
             ("permanent_delegate", 2),

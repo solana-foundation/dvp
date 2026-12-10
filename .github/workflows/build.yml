@@ -27,3 +27,6 @@ jobs:
 
       - name: Build program and clients
         run: just build
+
+      - name: Build TypeScript client
+        run: pnpm build

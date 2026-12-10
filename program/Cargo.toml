@@ -18,6 +18,7 @@ devnet = []
 
 
 [dependencies]
+bytemuck = "1"
 pinocchio = { workspace = true, features = ["cpi", "copy"] }
 solana-address = { version = "2.0", features = ["curve25519"] }
 pinocchio-associated-token-account = { workspace = true }
@@ -27,7 +28,7 @@ pinocchio-token = { workspace = true }
 pinocchio-token-2022 = { workspace = true }
 solana-security-txt = { workspace = true }
 codama = { workspace = true }
-spl-token-2022 = { workspace = true }
+spl-token-2022-interface = { workspace = true }
 thiserror = { workspace = true }
 
 [build-dependencies]

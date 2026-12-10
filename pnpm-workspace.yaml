@@ -3,6 +3,7 @@ auditConfig:
     - GHSA-gcqx-w48m-w2h4
 
 overrides:
+  '@solana/zk-sdk': '^0.5.4'
   cross-spawn@>=7.0.0 <7.1.0: '>=7.1.0'
   'glob@>=9.0.0 <14.0.6': '>=14.0.6'
   'minimatch@<11.0.8': '>=11.0.8'
