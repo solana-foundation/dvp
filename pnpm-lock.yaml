@@ -72,9 +72,6 @@ importers:
       typescript:
         specifier: ^5.8.3
         version: 5.9.3
-      ws:
-        specifier: '>=8.23.0'
-        version: 8.23.2
 
 packages:
 
