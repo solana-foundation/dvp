@@ -1,3 +1,4 @@
 idl/
 pnpm-lock.yaml
 pnpm-workspace.yaml
+tests/fixtures/public-abi.json

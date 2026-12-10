@@ -1,6 +1,5 @@
 use dvp_swap_program_client::{accounts::SwapDvp, instructions::CreateDvpBuilder};
 use litesvm::types::TransactionMetadata;
-use solana_account::Account;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
 use spl_associated_token_account_interface::instruction::create_associated_token_account;
@@ -539,22 +538,17 @@ fn test_create_dvp_rejects_swap_dvp_preloaded_with_sol() {
 }
 
 /// A preload at or below the rent reserve is harmless (the payer tops
-/// up to exactly the reserve), so it must not block creation: rejecting
-/// it would let anyone grief a trade tuple with a 1-lamport transfer.
+/// up to exactly the reserve), so it must not block creation. The preload
+/// itself must cover rent for a zero-data system account.
 #[test]
 fn test_create_dvp_accepts_swap_dvp_preloaded_below_rent_reserve() {
     let mut context = TestContext::new();
     let fixture = setup_dvp(&mut context, 0);
 
+    let preload = context.svm.minimum_balance_for_rent_exemption(0);
     context
         .svm
-        .set_account(
-            fixture.swap_dvp,
-            Account {
-                lamports: 1,
-                ..Account::default()
-            },
-        )
+        .airdrop(&fixture.swap_dvp, preload)
         .expect("dust the future PDA");
 
     assert_create_dvp(&mut context, &fixture);

@@ -28,6 +28,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           rust-cache-key: "rust-dev"
+          fetch-test-fixtures: "true"
 
       - name: Build program and fixtures
         run: just build

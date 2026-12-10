@@ -25,7 +25,7 @@ use pinocchio::{
 use pinocchio_associated_token_account::instructions::CreateIdempotent as CreateAtaIdempotent;
 
 /// Max DvP lifetime (one year) as a duration from creation. Caps escrow rent lock-up.
-const MAX_DVP_DURATION_SECS: i64 = 365 * 24 * 60 * 60;
+pub(super) const MAX_DVP_DURATION_SECS: i64 = 365 * 24 * 60 * 60;
 
 /// Processes the CreateDvp instruction.
 ///
@@ -63,9 +63,9 @@ const MAX_DVP_DURATION_SECS: i64 = 365 * 24 * 60 * 60;
 /// * `nonce` (u64) - Disambiguates DvPs sharing all other seeds
 /// * `ref_string` (Option<String>) - Opaque client reference, at most
 ///   `MAX_REF_STRING_LEN` bytes; stored zero-padded (None = all zeros)
-/// * `user_a_settlement_destination` (Option<Pubkey>) - Wallet receiving the
+/// * `user_a_settlement_destination` (Option<Address>) - Wallet receiving the
 ///   cash leg at Settle; defaults to `user_a`
-/// * `user_b_settlement_destination` (Option<Pubkey>) - Wallet receiving the
+/// * `user_b_settlement_destination` (Option<Address>) - Wallet receiving the
 ///   asset leg at Settle; defaults to `user_b`
 /// * `earliest_settlement_timestamp` (Option<i64>) - If set, settlement
 ///   is also rejected before this timestamp
@@ -88,26 +88,21 @@ pub fn process_create_dvp(
     verify_token_program(token_program_a_info)?;
     verify_token_program(token_program_b_info)?;
     verify_ata_program(associated_token_program_info)?;
-    // settlement_authority receives the closed-account rent at Settle/Cancel.
-    // An executable account can't be credited lamports (ExecutableLamportChange),
-    // so reject it at creation rather than stranding funds until Reject/Reclaim.
-    require!(
-        !settlement_authority_info.executable(),
-        DvpSwapProgramError::SettlementAuthorityExecutable
-    );
-    // Each party must be a wallet-style identity so it can authorize the
-    // unwind paths (Reject/Reclaim/Recover) as a signer, either directly
-    // as a keypair or as a smart-wallet PDA via CPI. The settlement
-    // authority needs no such check: if it can't sign, the parties still
-    // recover their funds via Reject/Reclaim.
-    verify_party_signer_capable(user_a_info)?;
-    verify_party_signer_capable(user_b_info)?;
-    verify_account_owner(mint_a_info, token_program_a_info.address())?;
-    verify_account_owner(mint_b_info, token_program_b_info.address())?;
-    validate_mint_extensions(mint_a_info)?;
-    validate_mint_extensions(mint_b_info)?;
+    let clock = Clock::get()?;
+    verify_create_accounts(
+        settlement_authority_info,
+        user_a_info,
+        user_b_info,
+        mint_a_info,
+        mint_b_info,
+        token_program_a_info,
+        token_program_b_info,
+    )?;
+    // New trades require both active and scheduled transfer-fee rates to be zero.
+    validate_mint_extensions(mint_a_info, clock.epoch, true)?;
+    validate_mint_extensions(mint_b_info, clock.epoch, true)?;
 
-    let now = Clock::get()?.unix_timestamp;
+    let now = clock.unix_timestamp;
     validate_args(
         &args,
         settlement_authority_info.address(),
@@ -421,7 +416,7 @@ fn parse_instruction_data(data: &[u8]) -> Result<CreateDvpArgs, ProgramError> {
 /// a smart-wallet PDA signing via CPI. An account owned by another
 /// program (e.g. an SPL Token multisig) or an executable can never sign,
 /// so a late deposit to its leg would be unrecoverable.
-fn verify_party_signer_capable(info: &AccountView) -> Result<(), ProgramError> {
+pub(super) fn verify_party_signer_capable(info: &AccountView) -> Result<(), ProgramError> {
     require!(
         info.owned_by(&pinocchio_system::ID) && !info.executable(),
         DvpSwapProgramError::PartyNotSignerCapable
@@ -440,30 +435,88 @@ fn validate_args(
     mint_b: &Address,
     now: i64,
 ) -> Result<(), ProgramError> {
-    require!(
-        args.expiry_timestamp > now,
-        DvpSwapProgramError::ExpiryNotInFuture
-    );
-    require!(
-        args.expiry_timestamp <= now.saturating_add(MAX_DVP_DURATION_SECS),
-        DvpSwapProgramError::ExpiryTooFarInFuture
-    );
-    if let Some(earliest) = args.earliest_settlement_timestamp {
-        require!(
-            earliest <= args.expiry_timestamp,
-            DvpSwapProgramError::EarliestAfterExpiry
-        );
-    }
-    require!(user_a != user_b, DvpSwapProgramError::SelfDvp);
-    require!(
-        settlement_authority != user_a && settlement_authority != user_b,
-        DvpSwapProgramError::SettlementAuthorityIsParty
-    );
-    require!(mint_a != mint_b, DvpSwapProgramError::SameMint);
+    validate_terms(
+        &CreateTerms {
+            expiry_timestamp: args.expiry_timestamp,
+            earliest_settlement_timestamp: args.earliest_settlement_timestamp,
+            settlement_authority,
+            user_a,
+            user_b,
+            mint_a,
+            mint_b,
+        },
+        now,
+    )?;
     require!(
         args.amount_a != 0 && args.amount_b != 0,
         DvpSwapProgramError::ZeroAmount
     );
+    Ok(())
+}
+
+/// Account checks shared by public and confidential Create. Mode-specific
+/// token program and mint checks stay with each handler.
+pub(super) fn verify_create_accounts(
+    settlement_authority: &AccountView,
+    user_a: &AccountView,
+    user_b: &AccountView,
+    mint_a: &AccountView,
+    mint_b: &AccountView,
+    token_program_a: &AccountView,
+    token_program_b: &AccountView,
+) -> ProgramResult {
+    // settlement_authority receives the closed-account rent at Settle/Cancel.
+    // An executable account can't be credited lamports (ExecutableLamportChange),
+    // so reject it at creation rather than stranding funds until Reject/Reclaim.
+    require!(
+        !settlement_authority.executable(),
+        DvpSwapProgramError::SettlementAuthorityExecutable
+    );
+    // Each party must be a wallet-style identity so it can authorize the
+    // unwind paths (Reject/Reclaim/Recover) as a signer, either directly
+    // as a keypair or as a smart-wallet PDA via CPI. The settlement
+    // authority needs no such check: if it can't sign, the parties still
+    // recover their funds via Reject/Reclaim.
+    verify_party_signer_capable(user_a)?;
+    verify_party_signer_capable(user_b)?;
+    verify_account_owner(mint_a, token_program_a.address())?;
+    verify_account_owner(mint_b, token_program_b.address())
+}
+
+/// Swap terms shared by public and confidential Create.
+pub(super) struct CreateTerms<'a> {
+    pub expiry_timestamp: i64,
+    pub earliest_settlement_timestamp: Option<i64>,
+    pub settlement_authority: &'a Address,
+    pub user_a: &'a Address,
+    pub user_b: &'a Address,
+    pub mint_a: &'a Address,
+    pub mint_b: &'a Address,
+}
+
+/// Expiry, party and mint checks shared by public and confidential Create.
+/// Amount checks stay with each mode.
+pub(super) fn validate_terms(terms: &CreateTerms, now: i64) -> ProgramResult {
+    require!(
+        terms.expiry_timestamp > now,
+        DvpSwapProgramError::ExpiryNotInFuture
+    );
+    require!(
+        terms.expiry_timestamp <= now.saturating_add(MAX_DVP_DURATION_SECS),
+        DvpSwapProgramError::ExpiryTooFarInFuture
+    );
+    if let Some(earliest) = terms.earliest_settlement_timestamp {
+        require!(
+            earliest <= terms.expiry_timestamp,
+            DvpSwapProgramError::EarliestAfterExpiry
+        );
+    }
+    require!(terms.user_a != terms.user_b, DvpSwapProgramError::SelfDvp);
+    require!(
+        terms.settlement_authority != terms.user_a && terms.settlement_authority != terms.user_b,
+        DvpSwapProgramError::SettlementAuthorityIsParty
+    );
+    require!(terms.mint_a != terms.mint_b, DvpSwapProgramError::SameMint);
     Ok(())
 }
 

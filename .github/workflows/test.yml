@@ -44,6 +44,7 @@ jobs:
         with:
           rust-cache-key: "rust-dev"
           save-rust-cache: "true"
+          fetch-test-fixtures: "true"
 
       - name: Run Rust integration tests
         run: just integration-test

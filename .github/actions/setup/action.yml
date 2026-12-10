@@ -9,7 +9,7 @@ inputs:
   rust-toolchain:
     description: "Rust toolchain to install"
     required: false
-    default: "1.91.0"
+    default: "1.93.1"
   rust-components:
     description: "Rust components to install"
     required: false
@@ -33,7 +33,11 @@ inputs:
   solana-version:
     description: "Solana CLI version to install (e.g., 'v4.3.0')"
     required: false
-    default: "v4.3.0"
+    default: "v4.2.2"
+  fetch-test-fixtures:
+    description: "Restore or download the pinned external test programs"
+    required: false
+    default: "false"
   install-just:
     description: "Install just"
     required: false
@@ -133,3 +137,18 @@ runs:
       if: inputs.install-pnpm == 'true' && inputs.install-pnpm-dependencies == 'true'
       shell: bash
       run: pnpm install --frozen-lockfile
+
+    - name: Cache pinned test programs
+      if: inputs.fetch-test-fixtures == 'true'
+      id: test-programs
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          tests/fixtures/spl_token_2022.so
+          tests/fixtures/spl_record.so
+        key: test-programs-${{ hashFiles('tests/fixtures/SHA256SUMS') }}
+
+    - name: Fetch pinned test programs
+      if: inputs.fetch-test-fixtures == 'true' && steps.test-programs.outputs.cache-hit != 'true'
+      shell: bash
+      run: just fetch-test-fixtures
