@@ -22,7 +22,7 @@ public; leg B uses Token-2022 Confidential Transfer with an agreed amount below
 [key management](docs/confidential_transfers/key-management.md),
 [Rust client guide](docs/confidential_transfers/rust-client.md) and
 [TypeScript client guide](docs/confidential_transfers/typescript-client.md).
-The confidential changes have not been deployed or externally audited.
+The confidential changes were audited by OtterSec (see [audit status](audits/AUDIT_STATUS.md)) and are not deployed yet.
 
 The state, lifecycle and instructions below describe public mode. Confidential
 swaps use the same PDA seeds, a 586-byte account (the 458-byte public base plus
@@ -231,9 +231,9 @@ tests/integration-tests/   LiteSVM integration tests
 
 An earlier version of the program was audited by [Cantina](https://cantina.xyz/portfolio/fe870bb4-d96d-4902-8aec-9dfcfa2d6a79).
 
-The confidential extension is built on `main` at
-[`df9919e`](https://github.com/solana-foundation/dvp/commit/df9919ed02c25a93620e7f6820107c9050ce3b92).
-It and its client changes require a separate external review; the earlier audit is not evidence of their coverage.
+The confidential extension, the Token-2022 mint changes and their clients were audited by OtterSec
+([report](audits/2026-ottersec-solana-foundation-dvp-audit.pdf)). See [audit status](audits/AUDIT_STATUS.md)
+for the audited commit and the unaudited delta on `main`.
 
 ## Disclaimer
 
