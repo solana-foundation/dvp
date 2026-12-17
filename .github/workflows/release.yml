@@ -25,7 +25,6 @@ env:
   PROGRAM_ID: dvp34bdbcEm4f4FCUjGV4mDAkDshaQR4LkK8fdcsyZq
   REPO_URL: https://github.com/solana-foundation/dvp
   BASE_IMAGE: solanafoundation/solana-verifiable-build:4.2.2
-  ARCH: v3
   CARGO_BUILD_SBF_ARGS: --tools-version v1.54
 
 jobs:
@@ -69,11 +68,10 @@ jobs:
         run: just generate-idl
 
       - name: Build verified program
-        uses: solana-foundation/github-actions/actions/build-verified@4418ea90ffe014ced18e7e302f2b5568c205fa04
+        uses: solana-foundation/github-actions/actions/build-verified@e9fad1d62ad1dea82dfd712f75039fb4ad184b0e
         with:
           program: ${{ env.PROGRAM }}
           base-image: ${{ env.BASE_IMAGE }}
-          arch: ${{ env.ARCH }}
           cargo-build-sbf-args: ${{ env.CARGO_BUILD_SBF_ARGS }}
 
       - name: Show program hash
@@ -86,7 +84,7 @@ jobs:
 
       - id: prepare-squads-release
         name: Prepare Squads release buffers
-        uses: solana-foundation/github-actions/actions/prepare-squads-release@4418ea90ffe014ced18e7e302f2b5568c205fa04
+        uses: solana-foundation/github-actions/actions/prepare-squads-release@e9fad1d62ad1dea82dfd712f75039fb4ad184b0e
         with:
           program: ${{ env.PROGRAM }}
           program-id: ${{ env.PROGRAM_ID }}
@@ -98,7 +96,7 @@ jobs:
 
       - id: export-verify-tx
         name: Export verify PDA transaction
-        uses: solana-foundation/github-actions/actions/verify-build@4418ea90ffe014ced18e7e302f2b5568c205fa04
+        uses: solana-foundation/github-actions/actions/verify-build@e9fad1d62ad1dea82dfd712f75039fb4ad184b0e
         with:
           program: ${{ env.PROGRAM }}
           program-id: ${{ env.PROGRAM_ID }}
@@ -110,12 +108,11 @@ jobs:
           use-squads: "true"
           vault-address: ${{ env.SQUADS_VAULT }}
           base-image: ${{ env.BASE_IMAGE }}
-          arch: ${{ env.ARCH }}
           cargo-build-sbf-args: ${{ env.CARGO_BUILD_SBF_ARGS }}
 
       - id: export-squads-tx
         name: Export combined Squads transaction
-        uses: solana-foundation/github-actions/actions/squads-program-action@4418ea90ffe014ced18e7e302f2b5568c205fa04
+        uses: solana-foundation/github-actions/actions/squads-program-action@e9fad1d62ad1dea82dfd712f75039fb4ad184b0e
         with:
           rpc: ${{ env.RPC_URL }}
           program: ${{ env.PROGRAM_ID }}
