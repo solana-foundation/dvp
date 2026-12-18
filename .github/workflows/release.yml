@@ -1,0 +1,147 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      network:
+        description: Target network
+        type: choice
+        options: [devnet, mainnet]
+        required: true
+      priority-fee:
+        description: Priority fee (microlamports per CU)
+        type: string
+        default: "100000"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.network }}
+  cancel-in-progress: false
+
+env:
+  PROGRAM: dvp_swap_program
+  PROGRAM_ID: dvp34bdbcEm4f4FCUjGV4mDAkDshaQR4LkK8fdcsyZq
+  REPO_URL: https://github.com/solana-foundation/dvp
+  BASE_IMAGE: solanafoundation/solana-verifiable-build:4.2.2
+  CARGO_BUILD_SBF_ARGS: --tools-version v1.54
+
+jobs:
+  release:
+    name: Release ${{ inputs.network }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: ${{ inputs.network }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup
+        with:
+          rust-cache-key: "release"
+
+      - name: Install solana-verify
+        run: cargo install solana-verify --version 0.6.1 --locked
+
+      # Fetch secrets only after all toolchain setup (third-party actions and the
+      # remote Solana installer) has run, so deploy credentials are never present
+      # in the environment while untrusted setup code executes.
+      - name: Load deploy config from Doppler
+        uses: dopplerhq/secrets-fetch-action@451892f16195f9ac360e1a5bcbf0b5fd0e957534 # v2.0.0
+        with:
+          auth-method: oidc
+          doppler-identity-id: ${{ vars.DOPPLER_SERVICE_IDENTITY_ID }}
+          doppler-project: dvp
+          doppler-config: ${{ inputs.network == 'mainnet' && 'prd_github' || 'stg_github' }}
+          inject-env-vars: true
+
+      - name: Configure Solana CLI
+        run: solana config set --url "$RPC_URL" --keypair "$HOME/.config/solana/id.json" > /dev/null
+
+      - name: Generate IDL
+        run: just generate-idl
+
+      - name: Build verified program
+        uses: solana-foundation/github-actions/build-verified@9621c653fdb3e5265984d1d77e8eb15b57995898 # v0.2.19
+        with:
+          program: ${{ env.PROGRAM }}
+          base-image: ${{ env.BASE_IMAGE }}
+          cargo-build-sbf-args: ${{ env.CARGO_BUILD_SBF_ARGS }}
+
+      - name: Show program hash
+        run: solana-verify get-executable-hash "target/deploy/$PROGRAM.so"
+
+      - name: Validate Squads config
+        run: |
+          : "${SQUADS_VAULT:?Set SQUADS_VAULT in Doppler}"
+          : "${SQUADS_MULTISIG:?Set SQUADS_MULTISIG in Doppler}"
+
+      - id: prepare-squads-release
+        name: Prepare Squads release buffers
+        uses: solana-foundation/github-actions/prepare-squads-release@9621c653fdb3e5265984d1d77e8eb15b57995898 # v0.2.19
+        with:
+          program: ${{ env.PROGRAM }}
+          program-id: ${{ env.PROGRAM_ID }}
+          rpc-url: ${{ env.RPC_URL }}
+          keypair: ${{ env.DEPLOYER_KEYPAIR }}
+          squads-vault: ${{ env.SQUADS_VAULT }}
+          metadata-path: idl/dvp_swap_program.json
+          priority-fee: ${{ inputs.priority-fee }}
+
+      - id: export-verify-tx
+        name: Export verify PDA transaction
+        uses: solana-foundation/github-actions/verify-build@9621c653fdb3e5265984d1d77e8eb15b57995898 # v0.2.19
+        with:
+          program: ${{ env.PROGRAM }}
+          program-id: ${{ env.PROGRAM_ID }}
+          rpc-url: ${{ env.RPC_URL }}
+          keypair: ${{ env.DEPLOYER_KEYPAIR }}
+          repo-url: ${{ env.REPO_URL }}
+          commit-hash: ${{ github.sha }}
+          network: ${{ inputs.network }}
+          use-squads: "true"
+          vault-address: ${{ env.SQUADS_VAULT }}
+          base-image: ${{ env.BASE_IMAGE }}
+          cargo-build-sbf-args: ${{ env.CARGO_BUILD_SBF_ARGS }}
+
+      - id: export-squads-tx
+        name: Export combined Squads transaction
+        uses: solana-foundation/squads-program-action@27ec48344d09096db3178318ea723d650fe51460 # v0.5.2
+        with:
+          rpc: ${{ env.RPC_URL }}
+          program: ${{ env.PROGRAM_ID }}
+          buffer: ${{ steps.prepare-squads-release.outputs.buffer }}
+          metadata-buffer: ${{ steps.prepare-squads-release.outputs.metadata-buffer }}
+          multisig: ${{ env.SQUADS_MULTISIG }}
+          keypair: ${{ env.DEPLOYER_KEYPAIR }}
+          pda-tx: ${{ steps.export-verify-tx.outputs.pda_tx }}
+          export: "true"
+
+      - name: Summary
+        env:
+          NETWORK: ${{ inputs.network }}
+          BUFFER: ${{ steps.prepare-squads-release.outputs.buffer }}
+          METADATA_BUFFER: ${{ steps.prepare-squads-release.outputs.metadata-buffer }}
+          SQUADS_TX: ${{ steps.export-squads-tx.outputs.tx }}
+        run: |
+          {
+            echo "## Release: $NETWORK"
+            echo ""
+            echo "- Program: \`$PROGRAM_ID\`"
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo "- Program hash: \`$(solana-verify get-executable-hash "target/deploy/$PROGRAM.so")\`"
+            echo "- Buffer: \`$BUFFER\`"
+            echo "- IDL buffer: \`$METADATA_BUFFER\`"
+            echo "- Buffer authority: \`$SQUADS_VAULT\`"
+            echo "- Combined transaction (base58, verify PDA + IDL metadata write + program upgrade in one):"
+            echo '```'
+            echo "$SQUADS_TX"
+            echo '```'
+            echo "- **Action required**: import the combined transaction into the Squads transaction builder, then approve and execute"
+          } >> "$GITHUB_STEP_SUMMARY"
