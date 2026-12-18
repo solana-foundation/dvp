@@ -68,7 +68,7 @@ jobs:
         run: just generate-idl
 
       - name: Build verified program
-        uses: solana-foundation/github-actions/actions/build-verified@e9fad1d62ad1dea82dfd712f75039fb4ad184b0e
+        uses: solana-foundation/github-actions/build-verified@9621c653fdb3e5265984d1d77e8eb15b57995898 # v0.2.19
         with:
           program: ${{ env.PROGRAM }}
           base-image: ${{ env.BASE_IMAGE }}
@@ -84,7 +84,7 @@ jobs:
 
       - id: prepare-squads-release
         name: Prepare Squads release buffers
-        uses: solana-foundation/github-actions/actions/prepare-squads-release@e9fad1d62ad1dea82dfd712f75039fb4ad184b0e
+        uses: solana-foundation/github-actions/prepare-squads-release@9621c653fdb3e5265984d1d77e8eb15b57995898 # v0.2.19
         with:
           program: ${{ env.PROGRAM }}
           program-id: ${{ env.PROGRAM_ID }}
@@ -96,7 +96,7 @@ jobs:
 
       - id: export-verify-tx
         name: Export verify PDA transaction
-        uses: solana-foundation/github-actions/actions/verify-build@e9fad1d62ad1dea82dfd712f75039fb4ad184b0e
+        uses: solana-foundation/github-actions/verify-build@9621c653fdb3e5265984d1d77e8eb15b57995898 # v0.2.19
         with:
           program: ${{ env.PROGRAM }}
           program-id: ${{ env.PROGRAM_ID }}
@@ -112,7 +112,7 @@ jobs:
 
       - id: export-squads-tx
         name: Export combined Squads transaction
-        uses: solana-foundation/github-actions/actions/squads-program-action@e9fad1d62ad1dea82dfd712f75039fb4ad184b0e
+        uses: solana-foundation/squads-program-action@27ec48344d09096db3178318ea723d650fe51460 # v0.5.2
         with:
           rpc: ${{ env.RPC_URL }}
           program: ${{ env.PROGRAM_ID }}
