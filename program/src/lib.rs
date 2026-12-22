@@ -23,5 +23,5 @@ security_txt! {
     contacts: "link:https://github.com/solana-foundation/dvp/security/advisories/new",
     policy: "https://github.com/solana-foundation/dvp/security/policy",
     source_code: "https://github.com/solana-foundation/dvp",
-    auditors: "Cantina"
+    auditors: "Cantina, OtterSec"
 }
