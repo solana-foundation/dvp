@@ -112,7 +112,7 @@ jobs:
 
       - id: export-squads-tx
         name: Export combined Squads transaction
-        uses: solana-foundation/squads-program-action@27ec48344d09096db3178318ea723d650fe51460 # v0.5.2
+        uses: solana-foundation/squads-program-action@197064c82b9c79603ce53655cbce7f095e4bd72f # v0.5.3
         with:
           rpc: ${{ env.RPC_URL }}
           program: ${{ env.PROGRAM_ID }}
