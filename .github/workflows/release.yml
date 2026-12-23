@@ -104,7 +104,7 @@ jobs:
           keypair: ${{ env.DEPLOYER_KEYPAIR }}
           repo-url: ${{ env.REPO_URL }}
           commit-hash: ${{ github.sha }}
-          network: ${{ inputs.network }}
+          network: none
           use-squads: "true"
           vault-address: ${{ env.SQUADS_VAULT }}
           base-image: ${{ env.BASE_IMAGE }}
