@@ -10,7 +10,7 @@ overrides:
   glob@>=9.0.0 <14.0.6: '>=14.0.6'
   minimatch@<11.0.8: '>=11.0.8'
   semver@>=7.0.0 <7.8.6: '>=7.8.6'
-  ws@>=8.0.0 <8.23.0: '>=8.23.0'
+  ws@>=8.0.0 <8.23.4: '>=8.23.4'
 
 importers:
 
@@ -1030,8 +1030,8 @@ packages:
   undici-types@8.14.1:
     resolution: {integrity: sha512-yzyRonQ9qjBl2nyeY0t5/7K6j54Liqfi7zPRCn+GH1a+sIAUG+PMatjpIeKyZKgphmKmvtl5nX7xa3J6RJMqgQ==}
 
-  ws@8.23.2:
-    resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -1634,7 +1634,7 @@ snapshots:
       '@solana/functional': 8.5.0(typescript@5.9.3)
       '@solana/rpc-subscriptions-spec': 8.5.0(typescript@5.9.3)
       '@solana/subscribable': 8.5.0(typescript@5.9.3)
-      ws: 8.23.2
+      ws: 8.23.4
     optionalDependencies:
       typescript: 5.9.3
     transitivePeerDependencies:
@@ -2050,4 +2050,4 @@ snapshots:
 
   undici-types@8.14.1: {}
 
-  ws@8.23.2: {}
+  ws@8.23.4: {}
